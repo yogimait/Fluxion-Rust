@@ -16,7 +16,7 @@ pub const ATTRACTION: f32 = 0.3;
 /// Attraction is multiplied by `1 + LATE_BOOST * t^3` so it tightens near the end.
 pub const LATE_BOOST: f32 = 1.5;
 /// Tangential swirl around the image centre, in pixels per unit step.
-pub const SWIRL_STRENGTH: f32 = 0.03;
+pub const SWIRL_STRENGTH: f32 = 0.045;
 pub const DAMPING: f32 = 0.85;
 pub const VELOCITY_BOOST: f32 = 3.0;
 

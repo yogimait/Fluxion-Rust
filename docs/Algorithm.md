@@ -127,17 +127,27 @@ no cell is left unwritten even when every particle starts in one corner.
 The animation is an Euler integration of a velocity field built fresh each
 sub-step. Constants live in `config.rs`.
 
-Per sub-step, with `t` the frame progress in `(0, 1)` and `d = target - p`:
+Per sub-step, each particle first derives its own progress `s` from the global `t`
+and a fixed per-particle delay; `s = 0` until the delay elapses and `s = 1` at the
+end, so every particle still lands together:
+
+```
+s = clamp((t - 0.2 × phase_i) / (1 - 0.2 × phase_i), 0, 1)
+```
 
 | Force | Formula | Purpose |
 | --- | --- | --- |
-| Attraction | `d × 0.3 × (1 + 1.5 t³)` | pull toward the assigned slot, tightening late |
-| Swirl | `unit(perpendicular(p - centre)) × swirl × sin(πt) × (1-t)` | tangential rotation, strongest mid-animation |
-| Repulsion | `Σ unit(p - q) × 0.5` over neighbours within 2 px, times `(1-t)` | stop particles stacking |
-| Neighbour average | mean velocity over the same neighbourhood, self included | coherent flow instead of independent dots |
-| Grid smoothing | scatter to a 100 × 100 grid, divide by count, Gaussian σ = 0.5, sample back | lets distant particles move together |
+| Attraction | `d × 0.3 × (1 + 1.5 s³)` | pull toward the assigned slot, tightening late |
+| Swirl | `unit(⊥(p − centre)) × swirl × sin(πs) × (1−s) × m(p)` | tangential rotation; `m(p) = 0.7 + 0.3 sin(x·k) cos(y·k)` makes neighbouring regions rotate differently |
+| Curl noise | `curl(noise(p, t)) × 0.9 × sin(πs) × (1−s)` | divergence-free eddies: neighbouring particles take different paths instead of sliding as one sheet |
+| Repulsion | `Σ unit(p − q) × 0.5` over neighbours within 2 px, times `(1−s)` | stop particles stacking |
+| Cohesion | `v = 0.7 × mean(neighbourhood) + 0.3 × v` | coherent flow without turning every neighbourhood into a rigid block |
+| Grid smoothing | scatter to a `SIZE × SIZE` grid, divide by count, Gaussian σ = 0.5, sample back | lets distant particles move together |
 | Damping | `× 0.85 × 3.0` | tune the effective step |
 | Momentum | `v = 0.4 v_prev + 0.6 v` | remove frame-to-frame jitter |
+
+The eddy field is computed once per frame on a 14 × 14 grid and sampled
+bilinearly, so the cost is a hash per grid cell, not per particle.
 
 Then:
 
@@ -170,7 +180,11 @@ it is a counting sort over 25,600 particles and 6,561 cells.
 | `SUBSTEPS` | 4 | advection steps per frame |
 | `ATTRACTION` | 0.3 | fraction of remaining distance per unit step |
 | `LATE_BOOST` | 1.5 | cubic accent near the end |
-| `SWIRL_STRENGTH` | 0.03 | default swirl, UI range 0–0.12 |
+| `SWIRL_STRENGTH` | 0.045 | default swirl, UI range 0–0.12 |
+| `STAGGER` | 0.2 | fraction of the run a particle may start late |
+| `CURL_STRENGTH` | 0.9 | peak eddy strength |
+| `CURL_CELLS` | 14 | flow-field resolution per side |
+| `COHESION` | 0.7 | share of neighbourhood average kept in the velocity |
 | `REPULSION_RADIUS` | 2.0 px | also the bucket cell size |
 | `REPULSION_STRENGTH` | 0.5 | per neighbour, summed |
 | `GRID_SIGMA` | 0.5 | Gaussian on the velocity grid |

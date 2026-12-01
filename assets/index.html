@@ -53,6 +53,13 @@ body::before{
   font:500 11px/1 var(--mono);letter-spacing:.05em;color:var(--muted);
   border:1px solid var(--line);padding:6px 8px;border-radius:3px;background:#0b0d11;
 }
+.repo{
+  font:500 11px/1 var(--mono);letter-spacing:.05em;color:var(--muted);
+  border:1px solid var(--line);padding:6px 8px;border-radius:3px;background:#0b0d11;
+  text-decoration:none;transition:color .12s,border-color .12s;
+}
+.repo:hover{color:var(--accent);border-color:#c9f24f55}
+.repo:focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px #c9f24f30}
 .status{
   display:flex;align-items:center;gap:7px;
   font:500 11px/1 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--muted);
@@ -217,7 +224,7 @@ input[type=range]::-moz-range-thumb{width:11px;height:11px;border:0;border-radiu
 @media (max-width:860px){
   body{height:auto;min-height:100dvh;overflow:auto;grid-template-rows:auto auto auto}
   .bar{height:52px;padding:0 14px}
-  .sub,.chip{display:none}
+  .sub,.chip,.repo{display:none}
   main{grid-template-columns:1fr;padding:14px;gap:14px}
   .stage-col{order:-1;container-type:normal}
   .stage{width:100%;max-width:min(100%,92vw)}
@@ -243,6 +250,7 @@ input[type=range]::-moz-range-thumb{width:11px;height:11px;border:0;border-radiu
     <span class="sub">particle morph</span>
   </div>
   <div class="meta">
+    <a class="repo" href="https://github.com/yogimait/Fluxion-Rust" target="_blank" rel="noreferrer">github</a>
     <span class="chip" id="chipSize">—</span>
     <span class="chip" id="chipParticles">—</span>
     <span class="status" id="status"><i></i><span>ready</span></span>
@@ -268,7 +276,7 @@ input[type=range]::-moz-range-thumb{width:11px;height:11px;border:0;border-radiu
       <canvas id="view" width="100" height="100"></canvas>
       <div class="placeholder" id="placeholder">
         <div class="ph-title">Nothing to morph yet</div>
-        <div class="ph-body">pick a source and a target</div>
+        <div class="ph-body" id="phBody">pick a source and a target</div>
       </div>
       <div class="progress" id="progress" hidden>
         <div class="pbar"><span></span></div>
@@ -280,7 +288,7 @@ input[type=range]::-moz-range-thumb{width:11px;height:11px;border:0;border-radiu
 
     <div class="transport" id="transport" hidden>
       <button class="icon" id="reverse" aria-label="reverse direction" title="reverse direction">⇄</button>
-      <button class="icon" id="play" aria-label="play/pause">▶</button>
+      <button class="icon" id="play" aria-label="play/pause" title="Play / pause (space)">▶</button>
       <input type="range" id="scrub" min="0" max="0" value="0" step="1" aria-label="frame">
       <span class="count" id="count">0 / 0</span>
     </div>
@@ -290,24 +298,24 @@ input[type=range]::-moz-range-thumb{width:11px;height:11px;border:0;border-radiu
 </main>
 
 <footer class="controls">
-  <label class="ctl">
+  <label class="ctl" title="Animation length, 60 frames at 10 fps by default">
     <span class="k">frames</span>
     <input type="range" id="frames" min="20" max="120" value="60" step="10">
     <span class="v" id="framesV">60</span>
   </label>
-  <label class="ctl">
+  <label class="ctl" title="Rotation around the centre, strongest mid-animation">
     <span class="k">swirl</span>
-    <input type="range" id="swirl" min="0" max="120" value="30" step="5">
-    <span class="v" id="swirlV">0.030</span>
+    <input type="range" id="swirl" min="0" max="120" value="45" step="5">
+    <span class="v" id="swirlV">0.045</span>
   </label>
-  <label class="ctl">
+  <label class="ctl" title="Higher keeps the source layout, lower lets colour win and scrambles harder">
     <span class="k">proximity</span>
     <input type="range" id="proximity" min="25" max="400" value="100" step="5">
     <span class="v" id="proximityV">1.00</span>
   </label>
-  <label class="toggle"><input type="checkbox" id="repulsion" checked><em></em>repulsion</label>
-  <label class="toggle"><input type="checkbox" id="grid" checked><em></em>flow field</label>
-  <label class="toggle"><input type="checkbox" id="crop" checked><em></em>crop</label>
+  <label class="toggle" title="Short-range push so particles do not stack"><input type="checkbox" id="repulsion" checked><em></em>repulsion</label>
+  <label class="toggle" title="Smooth the velocity field so neighbours drift together"><input type="checkbox" id="grid" checked><em></em>flow field</label>
+  <label class="toggle" title="Centre-crop to a square instead of squashing the whole image"><input type="checkbox" id="crop" checked><em></em>crop</label>
   <div class="spacer"></div>
   <div class="downloads" id="downloads" hidden>
     <a class="btn ghost" id="dlPng" download="fluxion-still.png">PNG</a>
@@ -362,6 +370,15 @@ input[type=range]::-moz-range-thumb{width:11px;height:11px;border:0;border-radiu
 
   function updateReady() {
     $("morph").disabled = busy || !(state.picks.source && state.picks.target);
+    const source = state.picks.source;
+    const target = state.picks.target;
+    const hint = $("phBody");
+    if (hint) {
+      hint.textContent =
+        source && target
+          ? source.label + " → " + target.label + " · press Morph"
+          : "pick a source and a target";
+    }
   }
 
   function addThumb(kind, ref, label, removable = false) {

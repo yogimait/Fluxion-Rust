@@ -22,6 +22,90 @@ use crate::render::draw;
 
 const CELL: f32 = REPULSION_RADIUS;
 
+/// Fraction of the animation a particle may start late.
+const STAGGER: f32 = 0.20;
+/// Spatial frequency of the swirl modulation, in radians per pixel.
+const SWIRL_SCALE: f32 = 0.085;
+/// How much of a particle's velocity is replaced by its neighbourhood average.
+const COHESION: f32 = 0.7;
+
+/// Resolution of the curl-noise flow field, in cells per side.
+const CURL_CELLS: usize = 14;
+/// Frequency of the noise, per pixel.
+const CURL_SCALE: f32 = 0.055;
+/// Peak strength of the eddies, in pixels per unit step.
+const CURL_STRENGTH: f32 = 0.9;
+
+/// Value noise in `[0, 1)`, smooth-interpolated.
+fn noise(x: f32, y: f32) -> f32 {
+	let x0 = x.floor();
+	let y0 = y.floor();
+	let fx = x - x0;
+	let fy = y - y0;
+	let u = fx * fx * (3.0 - 2.0 * fx);
+	let v = fy * fy * (3.0 - 2.0 * fy);
+	let (xi, yi) = (x0 as i32, y0 as i32);
+	let n00 = hash2(xi, yi);
+	let n10 = hash2(xi + 1, yi);
+	let n01 = hash2(xi, yi + 1);
+	let n11 = hash2(xi + 1, yi + 1);
+	let top = n00 + (n10 - n00) * u;
+	let bottom = n01 + (n11 - n01) * u;
+	top + (bottom - top) * v
+}
+
+fn hash2(x: i32, y: i32) -> f32 {
+	let mut h = (x as u32)
+		.wrapping_mul(0x27D4_EB2D)
+		^ (y as u32).wrapping_mul(0x1656_67B1);
+	h ^= h >> 15;
+	h = h.wrapping_mul(0x2545_F491);
+	h ^= h >> 13;
+	(h & 0xFFFF) as f32 / 65_535.0
+}
+
+/// Curl of a noise potential on a coarse grid. Divergence-free by construction,
+/// so particles swirl in eddies instead of being pushed apart.
+fn curl_field(size: usize, t: f32) -> Vec<[f32; 2]> {
+	let span = size as f32 / CURL_CELLS as f32;
+	let drift = t * 3.0;
+	let e = 4.0;
+	let mut field = Vec::with_capacity(CURL_CELLS * CURL_CELLS);
+	for gy in 0..CURL_CELLS {
+		for gx in 0..CURL_CELLS {
+			let x = gx as f32 * span * CURL_SCALE;
+			let y = gy as f32 * span * CURL_SCALE;
+			let step = e * CURL_SCALE;
+			let d_dx = noise(x + step, y + drift) - noise(x - step, y + drift);
+			let d_dy = noise(x, y + step + drift) - noise(x, y - step + drift);
+			field.push([d_dy / (2.0 * e), -d_dx / (2.0 * e)]);
+		}
+	}
+	field
+}
+
+/// Bilinear sample of the coarse flow field at a pixel position.
+#[inline]
+fn sample_field(field: &[[f32; 2]], size: usize, p: [f32; 2]) -> [f32; 2] {
+	let limit = CURL_CELLS as f32 - 1.001;
+	let fx = (p[1] / size as f32 * CURL_CELLS as f32).clamp(0.0, limit);
+	let fy = (p[0] / size as f32 * CURL_CELLS as f32).clamp(0.0, limit);
+	let x0 = fx.floor() as usize;
+	let y0 = fy.floor() as usize;
+	let x1 = (x0 + 1).min(CURL_CELLS - 1);
+	let y1 = (y0 + 1).min(CURL_CELLS - 1);
+	let tx = fx - x0 as f32;
+	let ty = fy - y0 as f32;
+	let a = field[y0 * CURL_CELLS + x0];
+	let b = field[y0 * CURL_CELLS + x1];
+	let c = field[y1 * CURL_CELLS + x0];
+	let d = field[y1 * CURL_CELLS + x1];
+	[
+		(a[0] * (1.0 - tx) + b[0] * tx) * (1.0 - ty) + (c[0] * (1.0 - tx) + d[0] * tx) * ty,
+		(a[1] * (1.0 - tx) + b[1] * tx) * (1.0 - ty) + (c[1] * (1.0 - tx) + d[1] * tx) * ty,
+	]
+}
+
 /// Bucket index over particles, rebuilt whenever positions change materially.
 struct BucketGrid {
 	dim: usize,
@@ -91,6 +175,18 @@ pub fn generate(
 	let step = 1.0 / (frames_count * substeps) as f32;
 	let radius_sq = REPULSION_RADIUS * REPULSION_RADIUS;
 
+	// Each particle starts its own trajectory slightly late. Uniform timing makes
+	// the whole picture slide as one sheet; staggered timing makes it cascade.
+	let phase: Vec<f32> = (0..n)
+		.map(|i| {
+			let mut hash = (i as u32).wrapping_mul(0x9E37_79B9);
+			hash ^= hash >> 15;
+			hash = hash.wrapping_mul(0x85EB_CA6B);
+			hash ^= hash >> 13;
+			(hash & 0xFFFF) as f32 / 65_536.0
+		})
+		.collect();
+
 	let mut current = source.to_vec();
 	let mut previous_velocity = vec![[0f32; 2]; n];
 
@@ -102,10 +198,11 @@ pub fn generate(
 	for frame in 1..frames_count {
 		let t = frame as f32 / (frames_count - 1) as f32;
 		let blend = t * t * t * BLEND_STRENGTH;
+		let flow = curl_field(size, t);
 
 		for _ in 0..substeps {
 			let grid = BucketGrid::build(&current, size);
-			let mut velocity = build_velocity(&current, target, size, t, opts, &grid, radius_sq);
+			let mut velocity = build_velocity(&current, target, size, t, opts, &grid, radius_sq, &phase, &flow);
 
 			// Momentum: keep 40% of the previous sub-step's velocity.
 			for (v, prev) in velocity.iter_mut().zip(&previous_velocity) {
@@ -153,18 +250,25 @@ fn build_velocity(
 	opts: Options,
 	grid: &BucketGrid,
 	radius_sq: f32,
+	phase: &[f32],
+	flow: &[[f32; 2]],
 ) -> Vec<[f32; 2]> {
 	let n = current.len();
 	let center = (size - 1) as f32 * 0.5;
-	let late = 1.0 + LATE_BOOST * t * t * t;
-	let fade = 1.0 - t;
-	let envelope = (std::f32::consts::PI * t).sin();
 
 	// Base attraction, swirl and repulsion are independent per particle.
 	let velocity: Vec<[f32; 2]> = (0..n)
 		.into_par_iter()
 		.map(|i| {
 			let p = current[i];
+
+			// Per-particle progress: 0 until this particle's delay elapses, 1 at the
+			// end. Everyone lands together, but they leave in a spread-out wave.
+			let delay = STAGGER * phase[i];
+			let local = ((t - delay) / (1.0 - delay).max(1e-3)).clamp(0.0, 1.0);
+			let late = 1.0 + LATE_BOOST * local * local * local;
+			let fade = 1.0 - local;
+			let envelope = (std::f32::consts::PI * local).sin();
 
 			let mut v = [
 				(target[i][0] - p[0]) * ATTRACTION * late,
@@ -178,9 +282,22 @@ fn build_velocity(
 			let norm = (swirl[0] * swirl[0] + swirl[1] * swirl[1]).sqrt().max(1e-6);
 			swirl[0] /= norm;
 			swirl[1] /= norm;
-			let swirl_gain = opts.swirl * envelope * fade;
+
+			// Two-lobed modulation: neighbouring regions rotate differently, so the
+			// field shears like a liquid instead of spinning as one rigid disc.
+			let modulation = 0.7
+				+ 0.3 * ((p[1] - center) * SWIRL_SCALE).sin() * ((p[0] - center) * SWIRL_SCALE).cos();
+			let swirl_gain = opts.swirl * envelope * fade * modulation;
 			v[0] += swirl[0] * swirl_gain;
 			v[1] += swirl[1] * swirl_gain;
+
+			// Curl-noise eddies: what makes neighbouring particles take different
+			// paths instead of sliding as one sheet. Fades out, so arrival is
+			// still decided by attraction and the final blend.
+			let eddy = sample_field(flow, size, p);
+			let eddy_gain = CURL_STRENGTH * envelope * fade;
+			v[0] += eddy[0] * eddy_gain;
+			v[1] += eddy[1] * eddy_gain;
 
 			if opts.repulsion {
 				let mut push = [0f32; 2];
@@ -224,7 +341,13 @@ fn build_velocity(
 				count += 1.0;
 			});
 			if count > 0.0 {
-				[sum[0] / count, sum[1] / count]
+				let average = [sum[0] / count, sum[1] / count];
+				// Keep part of the particle's own direction. Replacing it outright
+				// makes every neighbourhood move as one rigid block.
+				[
+					COHESION * average[0] + (1.0 - COHESION) * velocity[i][0],
+					COHESION * average[1] + (1.0 - COHESION) * velocity[i][1],
+				]
 			} else {
 				velocity[i]
 			}

@@ -31,7 +31,7 @@ OPTIONS
   --source <path>     source image (enables CLI mode)
   --target <path>     target image (enables CLI mode)
   --out <dir>         output directory for CLI mode        [outputs]
-  --port <n>          HTTP port for the UI                  [8080]
+  --port <n>          HTTP port for the UI; $PORT is read when absent   [8080]
   --frames <n>        animation frames, 8..240             [60]
   --swirl <f>         swirl strength, 0..0.3               [0.03]
   --proximity <f>     spatial weight, 0.25..4 (higher is subtler) [1.0]
@@ -53,7 +53,11 @@ fn run() -> Result<(), String> {
 	let mut source: Option<PathBuf> = None;
 	let mut target: Option<PathBuf> = None;
 	let mut out_dir = PathBuf::from("outputs");
-	let mut port: u16 = 8080;
+	// Vercel (and most container hosts) inject the port. `--port` still wins.
+	let mut port: u16 = std::env::var("PORT")
+		.ok()
+		.and_then(|value| value.parse().ok())
+		.unwrap_or(8080);
 	let mut options = Options::default();
 
 	let mut args = std::env::args().skip(1);

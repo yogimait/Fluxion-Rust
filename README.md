@@ -42,7 +42,7 @@ the selected image, the slot falls back to a sample.
 | Control | What it does |
 | --- | --- |
 | **frames** | Animation length, 20–120 frames at 10 fps. |
-| **swirl** | Tangential rotation around the centre, applied mid-animation. |
+| **swirl** | Tangential rotation around the centre plus a curl-noise eddy field. Higher = more turbulent motion. |
 | **proximity** | Weight of position against colour. Higher = subtler, closer to the original layout. Lower = colour wins and the picture scrambles harder. |
 | **repulsion** | Short-range push so particles do not stack. |
 | **flow field** | Gaussian-smoothed velocity grid; makes distant particles drift together. |
@@ -71,7 +71,7 @@ Flags: `--frames`, `--swirl`, `--proximity`, `--no-repulsion`, `--no-grid`,
    the result.
 3. **Render** the assignment by writing each colour into its rounded slot;
    colliding particles take the nearest free cell, found through a bucket index.
-4. **Animate** by advecting particles: attraction to the assigned slot, a swirl
+4. **Animate** by advecting particles: attraction to the assigned slot, curl-noise eddies, a swirl
    around the centre, local repulsion, and a smoothed velocity field, with a
    cubic pull toward the target that guarantees convergence.
 
