@@ -1,0 +1,9 @@
+/target
+/outputs
+*.png
+*.gif
+!assets/**/*.png
+
+# Retired samples: no longer embedded or served, kept on disk only.
+/assets/samples/source/harsh.jpg
+/assets/samples/target/mia.jpg
